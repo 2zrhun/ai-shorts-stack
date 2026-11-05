@@ -1,0 +1,7 @@
+.env
+data/jobs/
+data/home/
+data/comfyui/
+data/history.txt
+n8n/.telegram-credential.json
+__pycache__/

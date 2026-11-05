@@ -1,0 +1,644 @@
+{
+  "id": "aishortsPipeline1",
+  "name": "AI Shorts : génération et publication",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "={{ $env.SCHEDULE_CRON || '0 10 * * *' }}"
+            }
+          ]
+        }
+      },
+      "name": "Chaque jour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2a283b7f-f55a-582e-a40c-a30ef18715fb"
+    },
+    {
+      "parameters": {},
+      "name": "Lancer à la main",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "id": "4f0ecb79-5e89-5bc9-aba9-dfb04ed040a6"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://worker:8000/jobs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {}
+      },
+      "name": "Créer la vidéo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        80
+      ],
+      "id": "bee626ba-17cd-5610-903a-0bf9104b0536"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "={{ $env.REVIEW_CRON || '*/5 * * * *' }}"
+            }
+          ]
+        }
+      },
+      "name": "Toutes les 5 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ],
+      "id": "1ac301e6-06e6-5678-802d-2f6c969c2bc1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://worker:8000/jobs/claim",
+        "options": {}
+      },
+      "name": "Prochaine tâche",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        400
+      ],
+      "id": "32af6f12-251f-52a5-80ff-69be4bdac27e"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "545482db-ee3e-52c4-9928-76a168798e90",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "review",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Vidéo prête ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        400
+      ],
+      "id": "cc329e91-bd6c-5779-b2c9-3f5536dc1024"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "545482db-ee3e-52c4-9928-76a168798e90",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Échec ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        560
+      ],
+      "id": "58c5e4ac-88af-5a48-97c4-5352d189a351"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=❌ <b>Échec de la vidéo</b> « {{ String(($json.topic) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }} »\nÉtape : {{ String(($json.step) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}\n\n<code>{{ String((String($json.error).slice(0, 1500)) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}</code>\n\nRelancer : <code>curl -XPOST localhost:8000/jobs/{{ String(($json.id) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}/retry</code>",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Prévenir de l'échec",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        500
+      ],
+      "id": "4adb127c-61c4-5c3b-9c15-a56fb9f84fdb",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "545482db-ee3e-52c4-9928-76a168798e90",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "kaggle",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Lot Kaggle ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        700
+      ],
+      "id": "6f442f9f-552b-5252-a988-1699d19780e0"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=🎬 <b>{{ String(($json.scenes) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }} plan(s) vidéo IA</b> attendent le GPU gratuit Kaggle ({{ String(($json.jobs) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }} vidéo(s)).\n\nSur ton PC, ouvre <b>http://localhost:8000/kaggle</b> et suis les 4 étapes.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Prévenir pour Kaggle",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        680
+      ],
+      "id": "fe40ebe4-6643-5c28-90dc-049f6e0c0f6f",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=http://worker:8000/jobs/{{ $('Prochaine tâche').first().json.id }}/video",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "name": "Télécharger la vidéo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ],
+      "id": "2c477dcc-7caa-546a-a127-db13021a7de8"
+    },
+    {
+      "parameters": {
+        "operation": "sendVideo",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "caption": "=<b>{{ String(($('Prochaine tâche').first().json.script.title) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}</b>\n\n{{ String(($('Prochaine tâche').first().json.script.caption) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}\n{{ String(($('Prochaine tâche').first().json.script.hashtags.map(h => '#' + h).join(' ')) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}\n\nSources : {{ String((($('Prochaine tâche').first().json.script.sources || []).join(' ; ').slice(0, 500) || '—') ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}"
+        }
+      },
+      "name": "Envoyer l'aperçu",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        300
+      ],
+      "id": "7d93cf9e-325b-5653-83fe-702aa0705cf2",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=Publier « {{ String(($('Prochaine tâche').first().json.script.title) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }} » sur {{ String(($env.PUBLISH_PLATFORMS || 'tiktok,youtube,instagram') ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }} ?\n\n👉 <a href=\"{{ ($execution.resumeUrl + ($execution.resumeUrl.includes('?') ? '&' : '?') + 'approved=true').replace(/&/g, '&amp;') }}\">✅ PUBLIER</a>\n\n👉 <a href=\"{{ ($execution.resumeUrl + ($execution.resumeUrl.includes('?') ? '&' : '?') + 'approved=false').replace(/&/g, '&amp;') }}\">❌ REJETER</a>\n\n<i>Sans réponse sous 24 h, la vidéo n'est pas publiée.</i>",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Demander la validation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        300
+      ],
+      "id": "665a8bd9-6770-5533-9c7e-d0d6ddf1faf9",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "GET",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 24,
+        "resumeUnit": "hours",
+        "options": {}
+      },
+      "name": "Attendre la réponse",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        300
+      ],
+      "id": "03547dba-ef2a-5991-9131-a9d562588b42",
+      "webhookId": "6b1e9a43-1c2d-4e5f-8a7b-9c0d1e2f3a4b"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c9f80920-884a-5ee8-b3a8-c4b1673c4cae",
+              "leftValue": "={{ $json.query?.approved }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Approuvée ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        300
+      ],
+      "id": "7af008d6-9044-5b2e-9ca2-cbefa6d92409"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://worker:8000/jobs/{{ $('Prochaine tâche').first().json.id }}/publish",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ platforms: ($env.PUBLISH_PLATFORMS || 'tiktok,youtube,instagram').split(',').map(s => s.trim()).filter(Boolean) }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "name": "Publier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        200
+      ],
+      "id": "60acd3ac-f601-5162-bbd8-3fe5d7fdf825",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=✅ Publié sur : {{ String(($json.platforms.join(', ')) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Confirmer la publication",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        100
+      ],
+      "id": "961a17aa-3ad2-50aa-aa5b-4ba10e2724db",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=⚠️ La publication a échoué : <code>{{ String((($json.error?.message || JSON.stringify($json)).slice(0, 1200)) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}</code>\nLa vidéo reste disponible (job {{ String(($('Prochaine tâche').first().json.id) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}).",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Signaler l'erreur de publication",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        300
+      ],
+      "id": "92a6bfa5-c4c6-5a85-84dc-8d2ac0b2cf30",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=🗑️ Vidéo non publiée (job {{ String(($('Prochaine tâche').first().json.id) ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}).",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Vidéo rejetée",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1920,
+        420
+      ],
+      "id": "073a52fc-542b-5a54-886b-554a5a77fea9",
+      "credentials": {
+        "telegramApi": {
+          "id": "aishortsTelegram1",
+          "name": "Telegram Bot (AI Shorts)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chaque jour": {
+      "main": [
+        [
+          {
+            "node": "Créer la vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancer à la main": {
+      "main": [
+        [
+          {
+            "node": "Créer la vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Toutes les 5 min": {
+      "main": [
+        [
+          {
+            "node": "Prochaine tâche",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prochaine tâche": {
+      "main": [
+        [
+          {
+            "node": "Vidéo prête ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vidéo prête ?": {
+      "main": [
+        [
+          {
+            "node": "Télécharger la vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Échec ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Échec ?": {
+      "main": [
+        [
+          {
+            "node": "Prévenir de l'échec",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lot Kaggle ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lot Kaggle ?": {
+      "main": [
+        [
+          {
+            "node": "Prévenir pour Kaggle",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Télécharger la vidéo": {
+      "main": [
+        [
+          {
+            "node": "Envoyer l'aperçu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Envoyer l'aperçu": {
+      "main": [
+        [
+          {
+            "node": "Demander la validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demander la validation": {
+      "main": [
+        [
+          {
+            "node": "Attendre la réponse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendre la réponse": {
+      "main": [
+        [
+          {
+            "node": "Approuvée ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approuvée ?": {
+      "main": [
+        [
+          {
+            "node": "Publier",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Vidéo rejetée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publier": {
+      "main": [
+        [
+          {
+            "node": "Confirmer la publication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Signaler l'erreur de publication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "active": false,
+  "pinData": {}
+}

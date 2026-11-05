@@ -1,0 +1,6 @@
+# Un sujet par ligne. Format : domaine | sujet   (ou juste le sujet)
+# Copie ce fichier en topics.txt : chaque vidéo consomme la première ligne.
+# Quand le fichier est vide, Claude choisit lui-même un sujet dans DOMAINS.
+animaux | Pourquoi les flamants roses sont roses
+espace | Ce qui se passerait si on tombait dans un trou noir
+histoire | Le jour où la tour Eiffel a failli être démolie

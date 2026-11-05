@@ -1,0 +1,82 @@
+# Stack AI Shorts : n8n (orchestration) + worker (script, visuels, montage, publication) + Kokoro (voix off)
+#
+# Gratuit, sans GPU (vidéos Pexels/Pixabay + images IA en ligne) :  docker compose up -d --build
+# + images IA générées sur ton processeur :                           docker compose --profile local-images up -d --build
+# + vraie vidéo IA sur ta propre carte NVIDIA :                        docker compose --profile gpu up -d --build
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.46.6
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - TZ=${TZ:-Europe/Paris}
+      - GENERIC_TIMEZONE=${TZ:-Europe/Paris}
+      - WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
+      - N8N_SECURE_COOKIE=${N8N_SECURE_COOKIE:-false}
+      - N8N_DIAGNOSTICS_ENABLED=false
+      # Le workflow lit sa configuration ($env.*) : autoriser l'accès aux variables
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+      - SCHEDULE_CRON=${SCHEDULE_CRON:-0 10 * * *}
+      - PUBLISH_PLATFORMS=${PUBLISH_PLATFORMS:-tiktok,youtube,instagram}
+      - REVIEW_CRON=${REVIEW_CRON:-*/5 * * * *}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/import:ro
+    depends_on:
+      - worker
+
+  worker:
+    build: ./worker
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+      - ./worker/prompts:/app/prompts   # prompts modifiables sans reconstruire
+    ports:
+      - "127.0.0.1:8000:8000"           # API du worker (accès local uniquement)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # pour joindre Postiz sur la même machine
+    depends_on:
+      - kokoro
+
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8880:8880"
+
+  # Images IA sur processeur (secours gratuit, sans GPU) : --profile local-images
+  imagegen:
+    profiles: ["local-images"]
+    build: ./imagegen
+    restart: unless-stopped
+    volumes:
+      - ./data/imagegen:/models
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  # Vraie vidéo IA sur ta propre carte NVIDIA : --profile gpu
+  comfyui:
+    profiles: ["gpu"]
+    build: ./comfyui
+    restart: unless-stopped
+    environment:
+      - COMFY_ARGS=${COMFY_ARGS:-}
+    ports:
+      - "127.0.0.1:8188:8188"
+    volumes:
+      - ./data/comfyui/models:/opt/ComfyUI/models
+      - ./data/comfyui/output:/opt/ComfyUI/output
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  n8n_data:
