@@ -42,6 +42,8 @@ n8n (planning)
 
 ## 2. Les clés gratuites
 
+Guide détaillé, étape par étape : [docs/CONFIGURER-ENV.md](docs/CONFIGURER-ENV.md).
+
 | Service | À quoi il sert | Où l'obtenir | Ligne de `.env` |
 |---|---|---|---|
 | **Claude** (ton abonnement) | Écrire les scripts | `docker compose run --rm worker claude setup-token`, puis suis le lien | `CLAUDE_CODE_OAUTH_TOKEN` |
