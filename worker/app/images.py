@@ -29,7 +29,7 @@ def _cloudflare(prompt: str, seed: int) -> bytes:
         raise ImageError("CF_ACCOUNT_ID / CF_API_TOKEN absents")
     r = requests.post(f"{config.CF_API}/accounts/{config.CF_ACCOUNT_ID}/ai/run/{config.CF_IMAGE_MODEL}",
                       headers={"Authorization": f"Bearer {config.CF_API_TOKEN}"},
-                      json={"prompt": prompt, "steps": 4, "seed": seed}, timeout=120)
+                      json={"prompt": prompt, "steps": 4}, timeout=120)
     if r.status_code != 200:
         raise ImageError(f"Cloudflare {r.status_code} : {r.text[:200]}")
     data = r.json()
@@ -40,11 +40,21 @@ def _cloudflare(prompt: str, seed: int) -> bytes:
 
 
 def _pollinations(prompt: str, seed: int) -> bytes:
-    r = requests.get(f"{config.POLLINATIONS_URL}/prompt/{quote(prompt[:900])}",
-                     params={"width": 768, "height": 1344, "seed": seed, "nologo": "true"}, timeout=180)
-    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image"):
-        raise ImageError(f"Pollinations {r.status_code} : {r.text[:200]}")
-    return r.content
+    import re
+    import time
+    for attempt in range(3):
+        r = requests.get(f"{config.POLLINATIONS_URL}/prompt/{quote(prompt[:900])}",
+                         params={"width": 768, "height": 1344, "seed": seed, "nologo": "true"}, timeout=180)
+        if r.status_code == 402:
+            match = re.search(r"Retry after (\d+)s", r.text)
+            wait = int(match.group(1)) + 3 if match else 50
+            log.info("Pollinations rate limit, attente %ds (tentative %d/3)...", wait, attempt + 1)
+            time.sleep(wait)
+            continue
+        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image"):
+            raise ImageError(f"Pollinations {r.status_code} : {r.text[:200]}")
+        return r.content
+    raise ImageError("Pollinations : limite de taux persistante après 3 tentatives")
 
 
 def _local(prompt: str, seed: int) -> bytes:

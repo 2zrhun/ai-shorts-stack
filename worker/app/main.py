@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from . import comfy, config, images, kaggle, llm, publish, render, stock, tts
@@ -341,3 +341,99 @@ def integrations() -> list[dict]:
 
 
 kaggle.register(app, all_jobs=all_jobs, save_job=save_job, enqueue=enqueue)
+
+
+# ---------- page de validation ----------
+
+_REVIEW_HTML = """<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Shorts · Validation</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0f0f0f;color:#fff;font-family:system-ui,sans-serif;padding:1rem;max-width:520px;margin:0 auto}
+h1{font-size:1.1rem;color:#888;margin-bottom:1.25rem;text-align:center;padding-top:.5rem}
+.empty{text-align:center;color:#444;padding:4rem 1rem;font-size:.95rem}
+.card{background:#1a1a1a;border-radius:14px;margin-bottom:1.5rem;overflow:hidden}
+video{width:100%;max-height:65vh;background:#000;display:block}
+.info{padding:1rem}
+.topic{font-size:1rem;font-weight:600;margin-bottom:.35rem}
+.caption{font-size:.82rem;color:#bbb;margin-bottom:.3rem}
+.tags{font-size:.78rem;color:#666;margin-bottom:1rem}
+.actions{display:flex;gap:.6rem}
+button{flex:1;padding:.7rem;border:none;border-radius:9px;font-size:.95rem;font-weight:700;cursor:pointer;transition:opacity .15s}
+.ok{background:#22c55e;color:#fff}
+.ko{background:#ef4444;color:#fff}
+button:disabled{opacity:.4;cursor:default}
+.msg{margin-top:.6rem;font-size:.8rem;text-align:center;min-height:1.1rem}
+.green{color:#22c55e}.red{color:#ef4444}
+</style>
+</head>
+<body>
+<h1>AI Shorts · Validation</h1>
+<div id="app"><p class="empty">Chargement…</p></div>
+<script>
+async function load(){
+  const r=await fetch('/jobs');const jobs=await r.json();
+  const pending=jobs.filter(j=>j.status==='done'&&!j.published);
+  const app=document.getElementById('app');
+  if(!pending.length){app.innerHTML='<p class="empty">Aucune vidéo en attente ✓</p>';return;}
+  app.innerHTML=pending.map(j=>`
+<div class="card" id="c${j.id}">
+  <video src="/jobs/${j.id}/video" controls playsinline preload="metadata"></video>
+  <div class="info">
+    <div class="topic">${j.topic||j.id}</div>
+    <div class="actions">
+      <button class="ok" onclick="act('${j.id}','approve',this)">✅ Publier</button>
+      <button class="ko" onclick="act('${j.id}','reject',this)">❌ Rejeter</button>
+    </div>
+    <div class="msg" id="m${j.id}"></div>
+  </div>
+</div>`).join('');
+}
+async function act(id,action,btn){
+  const card=document.getElementById('c'+id);
+  card.querySelectorAll('button').forEach(b=>b.disabled=true);
+  const msg=document.getElementById('m'+id);
+  msg.textContent=action==='approve'?'Publication en cours…':'Rejet…';
+  try{
+    const r=await fetch('/jobs/'+id+'/'+action,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    if(r.ok){
+      msg.className='msg green';
+      msg.textContent=action==='approve'?'✅ Publié !':'🗑️ Rejeté.';
+      setTimeout(()=>card.remove(),2000);
+    }else{
+      const e=await r.json().catch(()=>({}));
+      msg.className='msg red';msg.textContent='❌ '+(e.detail||'Erreur');
+      card.querySelectorAll('button').forEach(b=>b.disabled=false);
+    }
+  }catch(e){
+    msg.className='msg red';msg.textContent='❌ Connexion impossible';
+    card.querySelectorAll('button').forEach(b=>b.disabled=false);
+  }
+}
+load();
+</script>
+</body>
+</html>"""
+
+
+@app.get("/review", response_class=HTMLResponse)
+def review_page():
+    return _REVIEW_HTML
+
+
+@app.post("/jobs/{job_id}/approve")
+def approve_job(job_id: str) -> dict:
+    platforms = [p.strip() for p in os.getenv("PUBLISH_PLATFORMS", "youtube").split(",") if p.strip()]
+    return publish_job(job_id, PublishRequest(platforms=platforms))
+
+
+@app.post("/jobs/{job_id}/reject")
+def reject_job(job_id: str) -> dict:
+    job = load_job(job_id)
+    job.update(status="rejected", step="rejeté")
+    save_job(job)
+    return {"ok": True}

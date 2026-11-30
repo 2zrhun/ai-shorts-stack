@@ -36,9 +36,10 @@ services:
       - ./data:/data
       - ./worker/prompts:/app/prompts   # prompts modifiables sans reconstruire
     ports:
-      - "127.0.0.1:8000:8000"           # API du worker (accès local uniquement)
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # pour joindre Postiz sur la même machine
+      - "8000:8000"                       # API du worker (accessible via Tailscale)
+    networks:
+      - default
+      - postiz-network
     depends_on:
       - kokoro
 
@@ -80,3 +81,9 @@ services:
 
 volumes:
   n8n_data:
+
+networks:
+  default: {}
+  postiz-network:
+    external: true
+    name: postiz-docker-compose_postiz-network
