@@ -136,3 +136,34 @@ def write_script(topic: str, domain: str, scenes: int, style: str, history: list
     if not script.get("scenes"):
         raise LLMError("Le script ne contient aucun plan.")
     return script
+
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "accroche": {"type": "integer"},
+        "exactitude": {"type": "integer"},
+        "rythme": {"type": "integer"},
+        "engagement": {"type": "integer"},
+        "titre": {"type": "integer"},
+        "risque_ban": {"type": "integer"},
+        "verdict": {"type": "string", "enum": ["approve", "reject"]},
+        "feedback": {"type": "string"},
+    },
+    "required": ["accroche", "exactitude", "rythme", "engagement", "titre", "risque_ban", "verdict", "feedback"],
+}
+
+
+def review_script(script: dict, domain: str) -> dict:
+    if config.MOCK_LLM:
+        return {"accroche": 8, "exactitude": 8, "rythme": 8, "engagement": 8,
+                "titre": 8, "risque_ban": 10, "verdict": "approve", "feedback": "Mock OK"}
+    narrations = "\n".join(f"  Plan {i+1}: {s['narration']}" for i, s in enumerate(script["scenes"]))
+    hashtags = ", ".join(script.get("hashtags", []))
+    return ask_json(
+        _render("review.md",
+                title=script["title"], domain=domain or "général",
+                scenes_count=len(script["scenes"]), narrations=narrations,
+                caption=script.get("caption", ""), hashtags=hashtags),
+        REVIEW_SCHEMA,
+    )

@@ -124,6 +124,39 @@ def _stock_or_image(kind: str, scene: dict, i: int, dur: float, job_dir: Path) -
     raise RuntimeError(f"Plan {i + 1} : aucun visuel possible. " + " | ".join(errors))
 
 
+# ---------- auto-publish (limite quotidienne anti-ban) ----------
+
+MAX_DAILY_PUBLISH = int(os.getenv("MAX_DAILY_PUBLISH", "4"))
+
+def _publications_today() -> int:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    count = 0
+    for job in all_jobs():
+        pub = job.get("published", {})
+        if isinstance(pub, dict) and pub.get("at", "").startswith(today):
+            count += 1
+    return count
+
+
+def _can_publish_today() -> bool:
+    return _publications_today() < MAX_DAILY_PUBLISH
+
+
+def _auto_publish(job: dict) -> None:
+    try:
+        platforms = [p.strip() for p in os.getenv("PUBLISH_PLATFORMS", "youtube").split(",") if p.strip()]
+        video_path = config.JOBS_DIR / job["id"] / job["video"]
+        result = publish.publish(video_path, job["script"], platforms)
+        job["published"] = {"at": _now(), **result}
+        job["step"] = "publié automatiquement"
+        save_job(job)
+        log.info("[%s] auto-publié sur %s", job["id"], platforms)
+    except Exception as e:
+        log.error("[%s] auto-publish échoué: %s", job["id"], e)
+        job["step"] = f"approuvé, publication échouée: {str(e)[:200]}"
+        save_job(job)
+
+
 # ---------- pipeline (reprenable : chaque étape déjà faite est sautée) ----------
 
 def run_job(job: dict) -> None:
@@ -202,6 +235,27 @@ def run_job(job: dict) -> None:
     job.update(status="done", step="terminé", progress=100, video=final.name,
                duration=round(render.duration(final), 1), review_sent=False)
     save_job(job)
+
+    # --- Agent review automatique ---
+    if os.getenv("AUTO_REVIEW", "true").lower() in {"1", "true", "yes"}:
+        step("review automatique (Claude)", 100)
+        try:
+            review = llm.review_script(job["script"], job.get("domain", ""))
+            job["review"] = review
+            save_job(job)
+            if review["verdict"] == "approve":
+                log.info("[%s] auto-review: APPROUVÉ (scores: %s)",
+                         job["id"], {k: review[k] for k in ["accroche", "exactitude", "rythme", "engagement", "titre", "risque_ban"]})
+                if _can_publish_today():
+                    _auto_publish(job)
+                else:
+                    log.info("[%s] limite quotidienne atteinte, en attente d'approbation manuelle", job["id"])
+            else:
+                log.info("[%s] auto-review: REJETÉ — %s", job["id"], review.get("feedback", ""))
+                job.update(status="rejected", step=f"rejeté par l'agent: {review.get('feedback', '')[:200]}")
+                save_job(job)
+        except Exception as e:
+            log.warning("[%s] auto-review échoué, en attente manuelle: %s", job["id"], e)
 
 
 def _worker_loop() -> None:
