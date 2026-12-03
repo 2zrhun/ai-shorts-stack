@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -29,6 +29,14 @@ class JobRequest(BaseModel):
     domain: str | None = None
     scenes: int | None = Field(None, ge=2, le=10)
     style: str = "cinematic documentary style, natural lighting, rich colors, shallow depth of field"
+
+
+class ProductJobRequest(BaseModel):
+    product_name: str = Field(..., description="Nom du produit")
+    product_description: str = Field("", description="Description courte du produit")
+    product_price: str = Field("", description="Prix du produit")
+    scenes: int | None = Field(4, ge=2, le=6)
+    style: str = "close-up product photography, natural lighting, clean background, hands holding product"
 
 
 class PublishRequest(BaseModel):
@@ -142,15 +150,52 @@ def _can_publish_today() -> bool:
     return _publications_today() < MAX_DAILY_PUBLISH
 
 
+PUBLISH_HOURS = [int(h) for h in os.getenv("PUBLISH_HOURS", "9,11,13,15,17").split(",")]
+
+
+def _next_publish_slot() -> str:
+    """Trouve le prochain créneau de publication disponible (heures définies dans PUBLISH_HOURS)."""
+    tz_name = os.getenv("TZ", "Europe/Paris")
+    try:
+        import zoneinfo
+        tz = zoneinfo.ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
+    now = datetime.now(tz)
+    today = now.date()
+
+    # Compter les publications déjà programmées par créneau
+    taken_slots: set[str] = set()
+    for job in all_jobs():
+        pub = job.get("published", {})
+        if isinstance(pub, dict) and pub.get("scheduled_for"):
+            taken_slots.add(pub["scheduled_for"][:16])  # "YYYY-MM-DDTHH:MM"
+
+    # Chercher le prochain créneau libre aujourd'hui puis demain
+    for day_offset in range(2):
+        day = today + timedelta(days=day_offset)
+        for hour in PUBLISH_HOURS:
+            slot = datetime(day.year, day.month, day.day, hour, 0, tzinfo=tz)
+            if slot <= now:
+                continue
+            slot_key = slot.isoformat()[:16]
+            if slot_key not in taken_slots:
+                return slot.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    # Fallback: publier dans 1h
+    return (now + timedelta(hours=1)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def _auto_publish(job: dict) -> None:
     try:
         platforms = [p.strip() for p in os.getenv("PUBLISH_PLATFORMS", "youtube").split(",") if p.strip()]
         video_path = config.JOBS_DIR / job["id"] / job["video"]
-        result = publish.publish(video_path, job["script"], platforms)
-        job["published"] = {"at": _now(), **result}
-        job["step"] = "publié automatiquement"
+        scheduled_for = _next_publish_slot()
+        result = publish.publish(video_path, job["script"], platforms, when=scheduled_for)
+        job["published"] = {"at": _now(), "scheduled_for": scheduled_for, **result}
+        job["step"] = f"programmé pour {scheduled_for[:16]}"
         save_job(job)
-        log.info("[%s] auto-publié sur %s", job["id"], platforms)
+        log.info("[%s] programmé sur %s pour %s", job["id"], platforms, scheduled_for)
     except Exception as e:
         log.error("[%s] auto-publish échoué: %s", job["id"], e)
         job["step"] = f"approuvé, publication échouée: {str(e)[:200]}"
@@ -178,8 +223,14 @@ def run_job(job: dict) -> None:
 
     if not job.get("script"):
         step("écriture du script (Claude)", 5)
-        job["script"] = llm.write_script(job["topic"], job.get("domain") or "", job["scenes"],
-                                         job["style"], history)
+        if job.get("product"):
+            p = job["product"]
+            job["script"] = llm.write_product_script(
+                p["name"], p.get("description", ""), p.get("price", ""),
+                job["scenes"], job["style"], history)
+        else:
+            job["script"] = llm.write_script(job["topic"], job.get("domain") or "", job["scenes"],
+                                             job["style"], history)
         save_job(job)
     scenes = job["script"]["scenes"]
     n = len(scenes)
@@ -258,18 +309,38 @@ def run_job(job: dict) -> None:
             log.warning("[%s] auto-review échoué, en attente manuelle: %s", job["id"], e)
 
 
+MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
+RETRY_DELAY = int(os.getenv("RETRY_DELAY", "30"))
+
+
 def _worker_loop() -> None:
     while True:
         job_id = _queue.get()
         job = load_job(job_id)
+        if job.get("published"):
+            log.info("[%s] deja publie, skip", job_id)
+            _queue.task_done()
+            continue
+        retries = job.get("retries", 0)
         started = time.time()
         try:
             run_job(job)
             log.info("[%s] étape terminée en %.0f s (%s)", job_id, time.time() - started, job["status"])
         except Exception as e:  # noqa: BLE001
-            log.error("[%s] échec : %s", job_id, traceback.format_exc())
-            job.update(status="failed", error=str(e)[:2000], failure_notified=False)
-            save_job(job)
+            retries += 1
+            job["retries"] = retries
+            if retries < MAX_RETRIES:
+                log.warning("[%s] échec (tentative %d/%d), retry dans %ds : %s",
+                            job_id, retries, MAX_RETRIES, RETRY_DELAY, e)
+                job.update(status="running", step=f"retry {retries}/{MAX_RETRIES} après erreur: {str(e)[:100]}")
+                job.pop("error", None)
+                save_job(job)
+                time.sleep(RETRY_DELAY)
+                _queue.put(job_id)
+            else:
+                log.error("[%s] échec définitif après %d tentatives : %s", job_id, retries, traceback.format_exc())
+                job.update(status="failed", error=str(e)[:2000], failure_notified=False)
+                save_job(job)
         finally:
             _queue.task_done()
 
@@ -279,8 +350,10 @@ def _startup() -> None:
     for d in (config.JOBS_DIR, config.MUSIC_DIR, config.KAGGLE_DIR):
         d.mkdir(parents=True, exist_ok=True)
     Path(os.environ.get("HOME", "/data/home")).mkdir(parents=True, exist_ok=True)
-    # Les jobs interrompus par un redémarrage sont remis en file.
+    # Les jobs interrompus par un redémarrage sont remis en file (sauf si déjà publiés ou rejetés).
     for job in all_jobs():
+        if job.get("published") or job.get("status") in {"rejected", "done", "failed"}:
+            continue
         if job.get("status") in {"queued", "running"}:
             enqueue(job)
     threading.Thread(target=_worker_loop, daemon=True).start()
@@ -302,6 +375,19 @@ def create_job(req: JobRequest) -> dict:
         "created_at": _now(), "progress": 0,
         "topic": (req.topic or "").strip() or None, "domain": req.domain,
         "scenes": req.scenes or config.DEFAULT_SCENES, "style": req.style,
+    }
+    enqueue(job)
+    return job
+
+
+@app.post("/jobs/product")
+def create_product_job(req: ProductJobRequest) -> dict:
+    job = {
+        "id": datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
+        "created_at": _now(), "progress": 0,
+        "topic": req.product_name, "domain": "product_review",
+        "product": {"name": req.product_name, "description": req.product_description, "price": req.product_price},
+        "scenes": req.scenes or 4, "style": req.style,
     }
     enqueue(job)
     return job

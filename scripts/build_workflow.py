@@ -38,9 +38,16 @@ nodes = [
          {"rule": {"interval": [{"field": "cronExpression",
                                  "expression": "={{ $env.SCHEDULE_CRON || '0 10 * * *' }}"}]}}),
     node("Lancer à la main", "manualTrigger", 1, [0, 160], {}),
-    node("Créer la vidéo", "httpRequest", 4.2, [240, 80],
+    node("Compteur batch", "set", 3.4, [240, 80],
+         {"assignments": {"assignments": [{"id": "count", "name": "count", "value": "={{ $env.MAX_DAILY_PUBLISH || 5 }}", "type": "number"}]},
+          "options": {}}),
+    node("Créer la vidéo", "httpRequest", 4.2, [480, 80],
          {"method": "POST", "url": f"{W}/jobs", "sendBody": True, "specifyBody": "json",
           "jsonBody": "={}", "options": {}}),
+    node("Décrémenter", "set", 3.4, [720, 80],
+         {"assignments": {"assignments": [{"id": "count", "name": "count", "value": "={{ $('Compteur batch').first().json.count - 1 }}", "type": "number"}]},
+          "options": {}}),
+    node("Encore ?", "if", 2.2, [960, 80], cond("={{ $json.count }}", "largerEqual", "1", "number")),
 
     # --- Branche 2 : toutes les 5 min, publier automatiquement les vidéos prêtes ---
     node("Toutes les 5 min", "scheduleTrigger", 1.2, [0, 400],
@@ -57,8 +64,12 @@ def link(target, index=0):
 
 
 connections = {
-    "Chaque jour": {"main": [link("Créer la vidéo")]},
-    "Lancer à la main": {"main": [link("Créer la vidéo")]},
+    "Chaque jour": {"main": [link("Compteur batch")]},
+    "Lancer à la main": {"main": [link("Compteur batch")]},
+    "Compteur batch": {"main": [link("Créer la vidéo")]},
+    "Créer la vidéo": {"main": [link("Décrémenter")]},
+    "Décrémenter": {"main": [link("Encore ?")]},
+    "Encore ?": {"main": [link("Créer la vidéo"), []]},
     "Toutes les 5 min": {"main": [link("Prochaine tâche")]},
     "Prochaine tâche": {"main": [link("Vidéo prête ?")]},
     "Vidéo prête ?": {"main": [[], []]},

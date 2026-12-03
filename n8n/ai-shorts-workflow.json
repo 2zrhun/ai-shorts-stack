@@ -35,6 +35,29 @@
     },
     {
       "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "count",
+              "name": "count",
+              "value": "={{ $env.MAX_DAILY_PUBLISH || 5 }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Compteur batch",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        80
+      ],
+      "id": "1ab532dc-dc32-5f20-a4f3-d811de0e9c6a"
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "http://worker:8000/jobs",
         "sendBody": true,
@@ -46,10 +69,67 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        240,
+        480,
         80
       ],
       "id": "bee626ba-17cd-5610-903a-0bf9104b0536"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "count",
+              "name": "count",
+              "value": "={{ $('Compteur batch').first().json.count - 1 }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Décrémenter",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        80
+      ],
+      "id": "cde7e87a-0302-5228-a5a9-e9b575ce688c"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "86ebef1d-c811-5fdb-9cf9-3d9a8233d331",
+              "leftValue": "={{ $json.count }}",
+              "rightValue": "1",
+              "operator": {
+                "type": "number",
+                "operation": "largerEqual"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Encore ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        80
+      ],
+      "id": "84e90a4f-da29-512c-982e-cae622b3daea"
     },
     {
       "parameters": {
@@ -126,7 +206,7 @@
       "main": [
         [
           {
-            "node": "Créer la vidéo",
+            "node": "Compteur batch",
             "type": "main",
             "index": 0
           }
@@ -137,11 +217,56 @@
       "main": [
         [
           {
+            "node": "Compteur batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compteur batch": {
+      "main": [
+        [
+          {
             "node": "Créer la vidéo",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "Créer la vidéo": {
+      "main": [
+        [
+          {
+            "node": "Décrémenter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Décrémenter": {
+      "main": [
+        [
+          {
+            "node": "Encore ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encore ?": {
+      "main": [
+        [
+          {
+            "node": "Créer la vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     },
     "Toutes les 5 min": {

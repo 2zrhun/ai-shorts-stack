@@ -154,6 +154,29 @@ REVIEW_SCHEMA = {
 }
 
 
+def write_product_script(product_name: str, product_description: str, product_price: str,
+                         scenes: int, style: str, history: list[str]) -> dict:
+    if config.MOCK_LLM:
+        return {
+            "title": f"[TEST] {product_name}",
+            "scenes": [
+                {"narration": f"Plan {i + 1} review de {product_name}.",
+                 "visual_type": "ai_image",
+                 "stock_query": "product review hands", "visual_prompt": f"product scene {i + 1}"}
+                for i in range(scenes)
+            ],
+            "caption": "Review produit test.", "hashtags": ["tiktokmademebuyit", "tiktokshop"],
+            "sources": [],
+        }
+    return ask_json(
+        _render("product_review.md", product_name=product_name,
+                product_description=product_description, product_price=product_price,
+                language=config.LANGUAGE, scenes=scenes, style=style,
+                history="\n".join(f"- {h}" for h in history[-30:]) or "(aucun)"),
+        SCRIPT_SCHEMA,
+    )
+
+
 def review_script(script: dict, domain: str) -> dict:
     if config.MOCK_LLM:
         return {"accroche": 8, "exactitude": 8, "rythme": 8, "engagement": 8,
