@@ -193,7 +193,7 @@ def _auto_publish(job: dict) -> None:
         scheduled_for = _next_publish_slot()
         result = publish.publish(video_path, job["script"], platforms, when=scheduled_for)
         job["published"] = {"at": _now(), "scheduled_for": scheduled_for, **result}
-        job["step"] = f"programmé pour {scheduled_for[:16]}"
+        job.update(status="done", step=f"programmé pour {scheduled_for[:16]}")
         save_job(job)
         log.info("[%s] programmé sur %s pour %s", job["id"], platforms, scheduled_for)
     except Exception as e:
@@ -297,10 +297,14 @@ def run_job(job: dict) -> None:
             if review["verdict"] == "approve":
                 log.info("[%s] auto-review: APPROUVÉ (scores: %s)",
                          job["id"], {k: review[k] for k in ["accroche", "exactitude", "rythme", "engagement", "titre", "risque_ban"]})
+                job.update(status="done", step="approuvé par l'agent")
+                save_job(job)
                 if _can_publish_today():
                     _auto_publish(job)
                 else:
-                    log.info("[%s] limite quotidienne atteinte, en attente d'approbation manuelle", job["id"])
+                    job.update(step="approuvé, en attente de publication")
+                    save_job(job)
+                    log.info("[%s] limite quotidienne atteinte, en attente de publication", job["id"])
             else:
                 log.info("[%s] auto-review: REJETÉ — %s", job["id"], review.get("feedback", ""))
                 job.update(status="rejected", step=f"rejeté par l'agent: {review.get('feedback', '')[:200]}")
